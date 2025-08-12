@@ -892,10 +892,13 @@ class AIPlayer(Player):
     def _get_ship_probability_map(self) -> List[List[float]]:
         """
         إنشاء خريطة احتمالات لوجود السفن في كل موقع.
-        
-        Returns:
-            List[List[float]]: مصفوفة تحتوي على احتمالية وجود سفينة في كل موقع
+        تستخدم تخزيناً مؤقتاً مبسطاً يعاد توليده فقط عند تغير المدخلات.
         """
+        # مفاتيح حالة تؤثر في الخريطة: حجم الشبكة، عدد الطلقات، هاش مواقع الإصابات
+        cache_key = (self.grid.size, len(self.shots), len(self.hit_positions))
+        if getattr(self, '_prob_map_cache_key', None) == cache_key and getattr(self, '_prob_map_cache', None) is not None:
+            return self._prob_map_cache
+
         grid_size = self.grid.size
         probability_map = [[1.0] * grid_size for _ in range(grid_size)]
 
@@ -909,7 +912,7 @@ class AIPlayer(Player):
                 )
                 probability_map[row][col] *= (edge_distance + 1) / (grid_size / 2)
 
-        # تصفي احتمالية المواقع المستخدمة
+        # تصفير احتمالية المواقع المستخدمة
         for row, col in self.shots:
             probability_map[row][col] = 0.0
 
@@ -922,6 +925,9 @@ class AIPlayer(Player):
                         distance = abs(r - row) + abs(c - col)
                         probability_map[r][c] *= (3.0 / (distance + 1))
 
+        # حفظ في الكاش
+        self._prob_map_cache = probability_map
+        self._prob_map_cache_key = cache_key
         return probability_map
 
     def _update_hunt_pattern(self):

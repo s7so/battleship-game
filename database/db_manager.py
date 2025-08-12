@@ -29,6 +29,11 @@ class DatabaseManager:
             # أول حاجة هنفتح اتصال بقاعدة البيانات
             self.conn = sqlite3.connect(db_path)
             
+            # تحسينات الأداء: تفعيل WAL وزيادة الكاش
+            self.conn.execute("PRAGMA journal_mode = WAL")
+            self.conn.execute("PRAGMA synchronous = NORMAL")
+            self.conn.execute("PRAGMA cache_size = -20000")  # ~20MB
+            
             # هنشغل خاصية المفاتيح الخارجية عشان نربط الجداول ببعض
             self.conn.execute("PRAGMA foreign_keys = ON")
             
@@ -67,24 +72,11 @@ class DatabaseManager:
 
     def create_tables(self):
         """
-        دي وظيفة بتعمل الجداول اللي هنحتاجها في قاعدة البيانات
-        لو الجداول مش موجودة، هتعملها
-        لو موجودة، مش هتعمل حاجة
+        إنشاء الجداول الأساسية في قاعدة البيانات.
         """
         try:
-            # هنفتح اتصال مع قاعدة البيانات
             with self.conn:
-                # هنعمل جدول اللاعبين
-                # ده أهم جدول عندنا
-                # فيه كل معلومات اللاعب زي:
-                # - الاسم بتاعه
-                # - عدد المرات اللي لعبها
-                # - عدد المرات اللي كسب فيها
-                # - عدد الطلقات اللي ضربها
-                # - عدد المرات اللي صاب فيها
-                # - نسبة التصويب بتاعته
-                # - وقت ما عمل حساب
-                # - آخر مرة لعب فيها
+                # جدول اللاعبين
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS players (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -98,21 +90,23 @@ class DatabaseManager:
                         last_played TIMESTAMP
                     )
                 ''')
-                
-                # هنعمل جدول إعدادات كل لاعب
-                # زي حجم الشبكة اللي بيلعب عليها
+                # فهرس للبحث غير الحساس لحالة الأحرف
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_players_name_lower ON players(LOWER(name))')
+
+                # جدول إعدادات اللاعبين (يتضمن أعمدة الصوت)
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS player_settings (
                         player_id INTEGER PRIMARY KEY,
                         grid_size INTEGER DEFAULT 10,
+                        sound_enabled INTEGER DEFAULT 1,
+                        music_enabled INTEGER DEFAULT 1,
                         FOREIGN KEY (player_id) REFERENCES players (id)
                             ON DELETE CASCADE
                     )
                 ''')
-                
-                # هنعمل جدول تاريخ اللعب
-                # عشان نحفظ فيه كل لعبة اللاعب لعبها
-                # وإيه اللي حصل فيها
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_player_settings_player_id ON player_settings(player_id)')
+
+                # جدول تاريخ الألعاب
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS game_history (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -129,9 +123,10 @@ class DatabaseManager:
                             ON DELETE CASCADE
                     )
                 ''')
-                
-                # هنعمل جدول إحصائيات السفن
-                # عشان نعرف كل سفينة حصلها إيه في كل لعبة
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_game_history_player_id ON game_history(player_id)')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_game_history_played_at ON game_history(played_at)')
+
+                # جدول إحصائيات السفن
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS ship_statistics (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -144,8 +139,9 @@ class DatabaseManager:
                             ON DELETE CASCADE
                     )
                 ''')
-                
-                # إنشاء جدول لحفظ حالة اللعبة
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ship_stats_game_id ON ship_statistics(game_id)')
+
+                # جدول حفظ الألعاب
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS saved_games (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,10 +152,9 @@ class DatabaseManager:
                             ON DELETE CASCADE
                     )
                 ''')
-                
-        # لو حصل أي مشكلة
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_saved_games_player_id ON saved_games(player_id)')
+
         except sqlite3.Error as e:
-            # هنطبع الخطأ ونرميه للي استدعى الوظيفة
             print(f"في مشكلة حصلت وإحنا بنعمل الجداول: {e}")
             raise DatabaseError(f"مقدرناش نعمل الجداول: {str(e)}")
 
@@ -367,7 +362,10 @@ class DatabaseManager:
                     'avg_duration': row[7],     # متوسط وقت اللعب
                     'quick_wins': row[8],       # عدد المرات اللي كسب فيها بسرعة
                     'win_rate': row[9],         # نسبة الفوز
-                    'accuracy_rate': row[10]    # متوسط نسبة التصويب
+                    'accuracy_rate': row[10],   # متوسط نسبة التصويب
+                    # مفاتيح متوافقة مع الاختبارات
+                    'total_games': row[0],
+                    'wins': row[1],
                 }
             
             # لو مفيش معلومات هنرجع قاموس فاضي
@@ -757,7 +755,7 @@ class DatabaseManager:
             # هندور على اللاعب في قاعدة البيانات
             # مش هنفرق بين الحروف الكبيرة والصغيرة
             نتيجة_البحث = self.conn.execute(
-                'SELECT * FROM players WHERE LOWER(name) = LOWER(?)', 
+                'SELECT * FROM players WHERE name = ? COLLATE NOCASE', 
                 (اسم_نظيف,)
             )
             
@@ -1057,9 +1055,72 @@ class DatabaseManager:
         """
         try:
             with self.conn:
-                # ... existing table creations ...
+                # جدول اللاعبين
+                self.conn.execute('''
+                    CREATE TABLE IF NOT EXISTS players (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL UNIQUE,
+                        games_played INTEGER DEFAULT 0,
+                        games_won INTEGER DEFAULT 0,
+                        total_shots INTEGER DEFAULT 0,
+                        total_hits INTEGER DEFAULT 0,
+                        accuracy REAL DEFAULT 0.0,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        last_played TIMESTAMP
+                    )
+                ''')
+                # فهرس للبحث غير الحساس لحالة الأحرف
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_players_name_lower ON players(LOWER(name))')
 
-                # إنشاء جدول لحفظ حالة اللعبة (التعديل الجديد)
+                # جدول إعدادات اللاعبين (يتضمن أعمدة الصوت)
+                self.conn.execute('''
+                    CREATE TABLE IF NOT EXISTS player_settings (
+                        player_id INTEGER PRIMARY KEY,
+                        grid_size INTEGER DEFAULT 10,
+                        sound_enabled INTEGER DEFAULT 1,
+                        music_enabled INTEGER DEFAULT 1,
+                        FOREIGN KEY (player_id) REFERENCES players (id)
+                            ON DELETE CASCADE
+                    )
+                ''')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_player_settings_player_id ON player_settings(player_id)')
+
+                # جدول تاريخ الألعاب
+                self.conn.execute('''
+                    CREATE TABLE IF NOT EXISTS game_history (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        player_id INTEGER,
+                        result TEXT NOT NULL,
+                        grid_size INTEGER DEFAULT 10,
+                        moves INTEGER,
+                        hits INTEGER,
+                        misses INTEGER,
+                        accuracy REAL,
+                        duration INTEGER,
+                        played_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY (player_id) REFERENCES players (id)
+                            ON DELETE CASCADE
+                    )
+                ''')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_game_history_player_id ON game_history(player_id)')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_game_history_played_at ON game_history(played_at)')
+
+                # جدول إحصائيات السفن
+                self.conn.execute('''
+                    CREATE TABLE IF NOT EXISTS ship_statistics (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        game_id INTEGER,
+                        ship_name TEXT NOT NULL,
+                        was_sunk BOOLEAN,
+                        hits_taken INTEGER,
+                        turns_to_sink INTEGER,
+                        FOREIGN KEY (game_id) REFERENCES game_history (id)
+                            ON DELETE CASCADE
+                    )
+                ''')
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_ship_stats_game_id ON ship_statistics(game_id)')
+
+                # جدول حفظ الألعاب
                 self.conn.execute('''
                     CREATE TABLE IF NOT EXISTS saved_games (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1070,7 +1131,8 @@ class DatabaseManager:
                             ON DELETE CASCADE
                     )
                 ''')
-                    
+                self.conn.execute('CREATE INDEX IF NOT EXISTS idx_saved_games_player_id ON saved_games(player_id)')
+
         except sqlite3.Error as e:
             print(f"في مشكلة حصلت وإحنا بنعمل الجداول: {e}")
             raise DatabaseError(f"مقدرناش نعمل الجداول: {str(e)}")
@@ -1080,6 +1142,9 @@ class DatabaseManager:
         تهيئة مدير قاعدة البيانات مع الاتصال وعمل الجداول.
         """
         self.conn = sqlite3.connect(db_path)
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA synchronous = NORMAL")
+        self.conn.execute("PRAGMA cache_size = -20000")  # ~20MB
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.create_tables()
         self.migrate_saved_games_table()  # تشغيل الهجرة بعد إنشاء الجداول

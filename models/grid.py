@@ -266,10 +266,3 @@ class Grid:
                 grid.grid[pos[0]][pos[1]] = ship
                 
         return grid
-
-# مثال على استخدام الفئة
-grid = Grid(size=15)  # إنشاء شبكة 15×15
-ship = Ship("Battleship", 4)  # إنشاء سفينة
-success = grid.place_ship(ship, (0, 0), "horizontal")  # وضع السفينة
-hit, sunk_ship = grid.receive_shot((0, 0))  # تنفيذ طلقة
-state = grid.get_cell_state((0, 0))  # الحصول على حالة خلية
