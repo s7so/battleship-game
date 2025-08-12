@@ -484,16 +484,17 @@ class MainWindow(QMainWindow):
         """
         تمييز الخلية المحددة مع الحفاظ على لونها الأصلي
         """
-        # ادة تعيين تنسيق كل الخلايا لحاتها الأصلية
-        for r in range(len(self.ai_grid_buttons)):
-            for c in range(len(self.ai_grid_buttons[r])):
-                cell_state = self.game_controller.get_cell_state(False, (r, c))
-                if cell_state == 'hit':
-                    self.ai_grid_buttons[r][c].setStyleSheet(f"background-color: {HIT_COLOR};")
-                elif cell_state == 'miss':
-                    self.ai_grid_buttons[r][c].setStyleSheet(f"background-color: {MISS_COLOR};")
-                else:
-                    self.ai_grid_buttons[r][c].setStyleSheet(f"background-color: {WATER_COLOR};")
+        # إعادة ضبط الخلية المحددة السابقة فقط بدلاً من إعادة رسم الشبكة كاملة
+        prev = getattr(self, '_last_selected_ai_cell', None)
+        if prev is not None:
+            pr, pc = prev
+            prev_state = self.game_controller.get_cell_state(False, (pr, pc))
+            base_color_prev = {
+                'hit': HIT_COLOR,
+                'miss': MISS_COLOR,
+                'empty': WATER_COLOR,
+            }.get(prev_state, WATER_COLOR)
+            self.ai_grid_buttons[pr][pc].setStyleSheet(f"background-color: {base_color_prev};")
 
         # تمييز الخلية المحددة مع الحفاظ على لونها الأصلي
         cell_state = self.game_controller.get_cell_state(False, (row, col))
@@ -514,6 +515,8 @@ class MainWindow(QMainWindow):
                 border: 3px solid #c0392b;
             }}
         """)
+        # سجل آخر خلية محددة
+        self._last_selected_ai_cell = (row, col)
 
     def confirm_attack(self):
         """

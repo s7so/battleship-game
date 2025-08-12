@@ -26,12 +26,13 @@ class BattleshipGame:
         # بنعمل متحكم للعبة عشان يدير اللعبة
         self.game_controller = GameController(self.db_manager)
         
-        # بنعمل النافذة الرئيسية اللي هتظهر فيها اللعبة
-        self.main_window = MainWindow(self.game_controller)
-        self.game_controller.set_main_window(self.main_window)
+        # بنعمل النافذة الرئيسية عند الحاجة فقط (Lazy init)
+        self.main_window = None
         
         # بنعمل شاشة البداية اللي هتظهر أول ما اللعبة تشتغل
         self.start_screen = StartScreen(self.main_window)
+        # مرر مرجع GameController لشاشة البداية لاستخدامه أثناء التهيئة الكسولة
+        setattr(self.start_screen, 'game_controller', self.game_controller)
         
         # بنعمل شاشة تسجيل الدخول عشان اللاعب يدخل بياناته
         self.login_screen = LoginScreen(self.db_manager)

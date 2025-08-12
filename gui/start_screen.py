@@ -129,6 +129,13 @@ class StartScreen(QMainWindow):
         - تبدأ لعبة جديدة
         """
         self.hide()  # إخفاء شاشة البداية
+        # تهيئة النافذة الرئيسية عند الحاجة فقط
+        if self.main_window is None:
+            from .main_window import MainWindow
+            # استخدم game_controller من شاشة البداية (تم تمريره في الإنشاء)
+            # هنا self.main_window هو المرجع المخزن
+            self.main_window = MainWindow(self._get_game_controller())
+            self._set_main_window_refs()
         self.main_window.show()  # إظهار النافذة الرئيسية
         self.main_window.start_new_game()  # بدء لعبة جديدة
 
@@ -251,3 +258,25 @@ class StartScreen(QMainWindow):
             # في حالة حدوث خطأ، طباعة رسالة الخطأ وإغلاق النافذة
             print(f"Error during window closure: {e}")
             event.accept()
+
+    def _get_game_controller(self):
+        # محاولة الحصول على GameController من النافذة الرئيسية إن وجدت
+        if self.main_window and hasattr(self.main_window, 'game_controller'):
+            return self.main_window.game_controller
+        # fallback: حاول الوصول عبر الوالد إن أمكن
+        # في هذا السياق، يتم تمرير MainWindow أو None في المُنشئ؛ سنبحث عبر الخصائص العامة
+        try:
+            from ..game.game_controller import GameController  # type: ignore
+        except Exception:
+            pass
+        # أفضل خيار: اجلب GameController من كائن شاشة البداية الأصلي إن كان مخزناً
+        # هنا نفترض أن BattleshipGame مرر MainWindow أو يمكنه ضبط المرجع لاحقاً
+        # سيتم تعيين المرجع الصحيح عند الاستدعاء الأول
+        return getattr(self, 'game_controller', None)
+
+    def _set_main_window_refs(self):
+        # ربط المراجع بين MainWindow و GameController
+        if self.main_window and hasattr(self.main_window, 'game_controller'):
+            gc = self.main_window.game_controller
+            if hasattr(gc, 'set_main_window'):
+                gc.set_main_window(self.main_window)
